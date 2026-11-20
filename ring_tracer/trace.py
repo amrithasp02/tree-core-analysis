@@ -61,7 +61,10 @@ def trace_boundary(pts, E, slope, top, bot, inband, fade):
         # otherwise: median ring direction around the point, from the clean middle of the core
         r0 = max(int(ya) - 80, int(top[int(xa)]) + 40); r1 = min(int(ya) + 81, int(bot[int(xa)]) - 40)
         if r1 <= r0: r0, r1 = int(ya) - 5, int(ya) + 6
-        s_here = float(np.median(slope[r0:r1, max(int(xa) - 40, 0):int(xa) + 41]))
+        win = slope[max(r0, 0):r1, max(int(xa) - 40, 0):int(xa) + 41]
+        s_here = float(np.median(win)) if win.size else float("nan")
+    if not np.isfinite(s_here):
+        s_here = 0.0                           # no direction estimate here: assume a vertical boundary
     H, W = E.shape
     # inside the core: cheap on edges; near the core outline the cost fades to 0 and outside
     # it is free, so a trace exits where its boundary really leaves the core

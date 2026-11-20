@@ -21,7 +21,15 @@ PX_PER_MM = _dpi() / 25.4
 
 
 def load_image():
-    return np.asarray(Image.open(IMG).convert("RGB"))
+    try:
+        import tifffile                       # handles 16-bit RGB scans that PIL cannot
+        im = tifffile.imread(IMG)
+        if im.ndim == 2:
+            im = np.stack([im] * 3, -1)
+        im = im[..., :3]
+        return (im >> 8).astype(np.uint8) if im.dtype == np.uint16 else np.ascontiguousarray(im)
+    except Exception:
+        return np.asarray(Image.open(IMG).convert("RGB"))
 
 
 def load_boundaries():
@@ -33,8 +41,10 @@ def load_boundaries():
     """
     out = []
     for line in open(POS):
-        line = line.strip()
-        if not line or line.startswith("#") or line.startswith("SCALE"):
+        line = line.split("#")[0].strip()      # drop inline comments such as "#%gap"
+        if not line or line.startswith("SCALE"):
+            continue
+        if line.startswith("D"):                 # CooRecorder gap (crack) markers, not boundaries
             continue
         pts = []
         for tok in line.split():

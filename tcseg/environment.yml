@@ -1,0 +1,22 @@
+name: tcseg
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - pandas
+  - pillow
+  - tifffile
+  - imagecodecs
+  - scikit-image
+  - opencv
+  - matplotlib
+  - pyyaml
+  - tqdm
+  - pytorch
+  - torchvision
+  - pip
+  - pip:
+      - segmentation-models-pytorch
+      - roifile

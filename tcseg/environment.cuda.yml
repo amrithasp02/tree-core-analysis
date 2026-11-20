@@ -1,0 +1,23 @@
+name: tcseg
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - scipy
+  - pandas
+  - pillow
+  - tifffile
+  - imagecodecs
+  - scikit-image
+  - opencv
+  - matplotlib
+  - pyyaml
+  - tqdm
+  - cuda-version=12.6
+  - pytorch-gpu        # fails loudly rather than falling back to CPU
+  - torchvision
+  - pip
+  - pip:
+      - segmentation-models-pytorch
+      - roifile
