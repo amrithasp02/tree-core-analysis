@@ -1,0 +1,45 @@
+# Shared settings. Run configs name this file as `base:` and override only what differs.
+name: base
+out_root: /scratch/eecs542f26s001_class_root/eecs542f26s001_class/amrithap/data/runs
+
+data:
+  processed: /scratch/eecs542f26s001_class_root/eecs542f26s001_class/amrithap/data/processed
+  split: splits/split_v1.json          # relative paths resolve against the tcseg/ folder
+  crop: 512
+  workers: 8
+
+sampler:
+  kind: random                         # random | sliding
+  stride: 256                          # sliding grid stride (and crop count for random)
+  min_valid: 0.1                       # min labelled fraction for a sliding / val tile
+  n: match_sliding                     # random crops per epoch
+  p_duct: 0.0                          # duct oversampling (ablation; off)
+
+model:
+  encoder: mit_b5
+  decoder: unet                        # unet | segformer
+  weights: imagenet
+
+loss:
+  lambda_duct: 1.0
+  lambda_ring: 1.0
+  tversky: {alpha: 0.7, beta: 0.3, gamma: 0.75}
+
+optim:                                 # previous mmseg SegFormer recipe
+  lr: 6.0e-5
+  head_lr_mult: 10
+  weight_decay: 0.01
+  warmup_iters: 500
+  poly_power: 1.0
+
+train:
+  epochs: 12
+  batch_size: 8
+  amp: bf16                            # used on CUDA only
+  log_every: 50
+  seed: 0
+
+val:
+  threshold: 0.5
+  min_duct_px: 10
+  ring_tol_px: 3

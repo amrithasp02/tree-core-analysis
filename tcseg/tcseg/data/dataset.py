@@ -56,7 +56,7 @@ class CropDataset(Dataset):
             img = gray + (img - gray) * s                # saturation
             img = (img - img.mean()) * k + img.mean()    # contrast
             img = np.clip(img * b, 0, 255)               # brightness
-        img = (img - MEAN) / STD
+        img = ((img - MEAN) / STD).astype(np.float32)     # jitter factors are float64 scalars
         return {"image": torch.from_numpy(np.ascontiguousarray(img.transpose(2, 0, 1))),
                 "duct": torch.from_numpy(np.ascontiguousarray(duct).astype(np.int64)),
                 "ring": torch.from_numpy(np.ascontiguousarray(ring).astype(np.int64)),

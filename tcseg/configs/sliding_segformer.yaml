@@ -1,0 +1,4 @@
+base: base.yaml
+name: sliding_segformer
+sampler: {kind: sliding}
+model: {decoder: segformer}

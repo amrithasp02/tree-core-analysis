@@ -1,0 +1,4 @@
+base: base.yaml
+name: random_unet
+sampler: {kind: random}
+model: {decoder: unet}

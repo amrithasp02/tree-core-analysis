@@ -1,0 +1,4 @@
+base: base.yaml
+name: sliding_unet
+sampler: {kind: sliding}
+model: {decoder: unet}

@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+import torch
 
 from tcseg.data import CoreStore, CropDataset, make_sampler, val_positions
 from tcseg.data.splits import check_split, make_split
@@ -102,6 +103,7 @@ def test_dataset_item_shapes_labels_and_flips(root):
     ds = CropDataset(s, sl, augment=True, seed=1)
     it = ds[0]
     assert it["image"].shape == (3, CROP, CROP) and it["duct"].shape == (CROP, CROP)
+    assert it["image"].dtype == torch.float32 and it["duct"].dtype == torch.int64
     assert set(np.unique(it["duct"].numpy())) <= {0, 1, 255}
     a, b = ds[3], ds[3]
     assert np.array_equal(a["image"].numpy(), b["image"].numpy())      # same seed/epoch/index
