@@ -14,6 +14,7 @@ dependencies:
   - matplotlib
   - pyyaml
   - tqdm
+  - pytest
   - cuda-version=12.6
   - pytorch-gpu        # fails loudly rather than falling back to CPU
   - torchvision

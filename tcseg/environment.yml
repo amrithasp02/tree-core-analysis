@@ -14,6 +14,7 @@ dependencies:
   - matplotlib
   - pyyaml
   - tqdm
+  - pytest
   - pytorch
   - torchvision
   - pip

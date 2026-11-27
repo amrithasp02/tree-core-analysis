@@ -1,6 +1,7 @@
-data/
+/data/
 __pycache__/
 *.pyc
 .DS_Store
 ring_tracer/out_*/
 *.pth
+.pytest_cache/
