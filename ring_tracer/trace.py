@@ -66,13 +66,30 @@ def trace_boundary(pts, E, slope, top, bot, inband, fade):
     if not np.isfinite(s_here):
         s_here = 0.0                           # no direction estimate here: assume a vertical boundary
     H, W = E.shape
+    # clicks outside the detected core band (the band can be tighter than the real core):
+    # slide them along the ring direction into the band, so they stay on the same boundary
+    # and the trace is not dragged sideways toward the core edge
+    moved = []
+    for x, y in pts:
+        xi = int(np.clip(x, 0, W - 1))
+        t_in, b_in = top[xi] + 10, bot[xi] - 10
+        if b_in > t_in and not (t_in <= y <= b_in):
+            y2 = float(np.clip(y, t_in, b_in))
+            x, y = float(np.clip(x + s_here * (y2 - y), 0, W - 1)), y2
+        moved.append((x, y))
+    pts = sorted(moved, key=lambda p: p[1])
+    xa, ya = pts[0]
     # inside the core: cheap on edges; near the core outline the cost fades to 0 and outside
     # it is free, so a trace exits where its boundary really leaves the core
     EXIT = 0.2   # small cost outside the core: cheaper than walking off-edge, dearer than a real boundary
     cost_full = np.where(inband, (1.0 - E) * fade + EXIT * (1 - fade), EXIT)
 
+    # the search window must contain every click: the detected core band can be tighter than
+    # the real core, and a click near the core edge outside the window gives an empty DP segment
+    py_lo = int(min(p[1] for p in pts)) - 2; py_hi = int(max(p[1] for p in pts)) + 2
+
     if abs(s_here) <= 1.0:                     # ---- row-by-row: x as a function of y
-        ylo = int(top[int(xa)]) - 2; yhi = int(bot[int(xa)]) + 2
+        ylo = max(min(int(top[int(xa)]) - 2, py_lo), 0); yhi = min(max(int(bot[int(xa)]) + 2, py_hi), H - 1)
         half = int(0.5 * (yhi - ylo) * (abs(s_here) + 0.6)) + 120
         x0 = max(int(xa) - half, 0); x1 = min(int(xa) + half, W - 1)
         C = cost_full[ylo:yhi + 1, x0:x1 + 1]
@@ -94,7 +111,8 @@ def trace_boundary(pts, E, slope, top, bot, inband, fade):
         ptsx = sorted(pts, key=lambda p: p[0])
         span = int((bot[int(xa)] - top[int(xa)]) * min(abs(s_here), 8) * 1.2) + 300
         x0 = max(int(ptsx[0][0]) - span, 0); x1 = min(int(ptsx[-1][0]) + span, W - 1)
-        ylo = int(top[x0:x1 + 1].min()) - 2; yhi = int(bot[x0:x1 + 1].max()) + 2
+        ylo = max(min(int(top[x0:x1 + 1].min()) - 2, py_lo), 0)
+        yhi = min(max(int(bot[x0:x1 + 1].max()) + 2, py_hi), H - 1)
         C = cost_full[ylo:yhi + 1, x0:x1 + 1].T                    # steps = columns
         P = (1.0 / np.where(np.abs(slope) < 1e-3, 1e-3, slope))[ylo:yhi + 1, x0:x1 + 1].T
         P = np.clip(P, -3, 3)                                      # dy per +1 column

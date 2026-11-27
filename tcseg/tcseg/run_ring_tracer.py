@@ -43,7 +43,7 @@ def main():
     ap.add_argument("--cores", nargs="*")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
-    reg = [r for r in json.loads(a.registry.read_text()) if r["tif"] and r["pos"]]
+    reg = [r for r in json.loads(a.registry.read_text()) if r["include"] and r["pos"]]
     if a.cores:
         reg = [r for r in reg if r["core"] in a.cores]
     # biggest first so the long ones don't straggle at the end

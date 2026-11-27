@@ -143,10 +143,14 @@ def build_core(rec, rings_dir: Path, out: Path):
     ring, traces = (ring_label(rec, rings_dir, H, W) if rec["pos"] else (None, []))
     if ring is None:
         ring = np.full((H, W), 255, np.uint8)
+    if rec.get("ring_ignore"):
+        # traces too poor to trust: no ring supervision, and duct-extent cuts fall back to vertical
+        ring = np.full((H, W), 255, np.uint8)
+        traces = []
     np.save(d / "ring.npy", ring)
 
-    meta = {k: rec[k] for k in ("core", "H", "W", "tif", "pos", "duct_source", "duct_kind",
-                                "n_ducts", "n_markers", "annot_side", "bark_side")}
+    meta = {k: rec.get(k) for k in ("core", "H", "W", "tif", "pos", "duct_source", "duct_kind",
+                                    "n_ducts", "n_markers", "annot_side", "bark_side", "ring_ignore")}
     if rec.get("ducts"):
         duct, info = duct_label(rec, traces, H, W)
         meta.update(info)
@@ -180,7 +184,7 @@ def main():
     ap.add_argument("--out", type=Path, default=Path("data/processed/cores"))
     ap.add_argument("--cores", nargs="*")
     a = ap.parse_args()
-    reg = [r for r in json.loads(a.registry.read_text()) if r["tif"]]
+    reg = [r for r in json.loads(a.registry.read_text()) if r["include"]]
     if a.cores:
         reg = [r for r in reg if r["core"] in a.cores]
     for r in reg:
