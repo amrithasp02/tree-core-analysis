@@ -151,7 +151,7 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(O["warmup_iters"], total, O["poly_power"]))
     crit = JointLoss(cfg["loss"]["lambda_duct"], cfg["loss"]["lambda_ring"], **cfg["loss"]["tversky"])
 
-    start_epoch, it, best = 0, 0, -math.inf
+    start_epoch, it, best, skipped = 0, 0, -math.inf, 0
     if a.resume and (run / "last.pt").exists():
         ck = torch.load(run / "last.pt", map_location=dev, weights_only=False)
         model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"]); sched.load_state_dict(ck["sched"])
@@ -160,7 +160,7 @@ def main():
 
     fields = ["epoch", "iter", "lr", "train_loss", "train_duct", "train_ring", "val_loss", "duct_P", "duct_R",
               "duct_F1", "duct_dice", "ring_P", "ring_R", "ring_F1", "n_pred_ducts", "n_gt_ducts",
-              "score", "epoch_min"]
+              "score", "grad_norm_mean", "grad_norm_max", "skipped_steps", "epoch_min"]
     csv_path = run / "metrics.csv"
     if not (a.resume and csv_path.exists()):
         with open(csv_path, "w", newline="") as fh:
@@ -170,7 +170,7 @@ def main():
     model.train()
     for epoch in range(start_epoch, epochs):
         train_ds.set_epoch(epoch)
-        te = time.time(); sums = np.zeros(3); n = 0
+        te = time.time(); sums = np.zeros(3); n = 0; gsum = 0.0; gmax = 0.0
         for b in train_dl:
             x, d, r = _batch_to(b, dev)
             with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
@@ -178,11 +178,28 @@ def main():
             loss, parts = crit(out, d, r)
             opt.zero_grad(set_to_none=True)
             loss.backward()
-            opt.step(); sched.step(); it += 1
+            # safety net: never let a non-finite loss or gradient reach the weights
+            # total grad norm in one call; max_norm=inf means nothing is clipped
+            gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
+            finite = bool(torch.isfinite(loss) & torch.isfinite(gnorm))
+            if finite:
+                gsum += float(gnorm); gmax = max(gmax, float(gnorm))
+                opt.step()
+            else:
+                skipped += 1
+                print(f"WARNING ep {epoch} it {it}: non-finite loss/grad, update skipped "
+                      f"({skipped} so far)", flush=True)
+                opt.zero_grad(set_to_none=True)
+                it += 1; sched.step()
+                if it >= total:
+                    break
+                continue
+            sched.step(); it += 1
             sums += [loss.item(), parts["duct"].item(), parts["ring"].item()]; n += 1
             if it % log_every == 0:
                 m = sums / n
                 print(f"ep {epoch} it {it}/{total} loss {m[0]:.4f} (duct {m[1]:.4f} ring {m[2]:.4f}) "
+                      f"grad norm mean {gsum / n:.2f} max {gmax:.2f} "
                       f"lr {sched.get_last_lr()[0]:.2e} {(time.time() - te) / n:.2f}s/it", flush=True)
             if it >= total:
                 break
@@ -190,7 +207,8 @@ def main():
         res["score"] = (res["duct_F1"] + res["ring_F1"]) / 2
         m = sums / max(n, 1)
         row = {"epoch": epoch, "iter": it, "lr": sched.get_last_lr()[0], "train_loss": m[0], "train_duct": m[1],
-               "train_ring": m[2], "epoch_min": (time.time() - te) / 60, **res}
+               "train_ring": m[2], "epoch_min": (time.time() - te) / 60, "grad_norm_mean": gsum / max(n, 1),
+               "grad_norm_max": gmax, "skipped_steps": skipped, **res}
         with open(csv_path, "a", newline="") as fh:
             csv.writer(fh).writerow([row.get(k) for k in fields])
         print("VAL ep {epoch}: duct P {duct_P:.3f} R {duct_R:.3f} F1 {duct_F1:.3f} dice {duct_dice:.3f} | "

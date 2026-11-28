@@ -101,3 +101,26 @@ def test_configs_load_and_differ_only_in_sampler_and_decoder():
         assert {k for k in ref["model"] if ref["model"][k] != c["model"][k]} <= {"decoder"}
     over = load_config(PKG_ROOT / "configs" / "random_unet.yaml", ["train.epochs=1", "data.workers=0"])
     assert over["train"]["epochs"] == 1 and over["data"]["workers"] == 0
+
+
+@pytest.mark.parametrize("logit", [-30.0, -60.0, -104.0])
+def test_focal_tversky_confident_duct_free_batch_has_finite_grad(logit):
+    # regression: before the floor, (1 - TI) rounded to 0 and x**0.75 gave NaN gradients
+    t = torch.zeros(8, 64, 64, dtype=torch.long)
+    x = torch.full((8, 64, 64), logit, requires_grad=True)
+    loss = focal_tversky(x, t); loss.backward()
+    assert torch.isfinite(loss) and torch.isfinite(x.grad).all()
+
+
+def test_focal_tversky_perfect_batch_with_ducts_has_finite_grad():
+    t = torch.zeros(2, 64, 64, dtype=torch.long); t[0, 10:16, 10:16] = 1
+    x = torch.full((2, 64, 64), -40.0); x[0, 10:16, 10:16] = 40.0
+    x.requires_grad_(True)
+    loss = focal_tversky(x, t); loss.backward()
+    assert loss.item() < 1e-4 and torch.isfinite(x.grad).all()
+
+
+def test_focal_tversky_floor_does_not_change_ordinary_losses():
+    logits, target = _toy()
+    ti_loss = focal_tversky(logits, target)
+    assert torch.isclose(ti_loss, focal_tversky(logits, target, floor=0.0))

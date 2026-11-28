@@ -19,14 +19,17 @@ def _valid(logits: torch.Tensor, target: torch.Tensor):
     return logits.float()[m], (target[m] == 1).float(), m
 
 
-def focal_tversky(logits, target, alpha=0.7, beta=0.3, gamma=0.75, eps=1.0):
+def focal_tversky(logits, target, alpha=0.7, beta=0.3, gamma=0.75, eps=1.0, floor=1e-6):
     x, t, m = _valid(logits, target)
     if x.numel() == 0:
         return logits.sum() * 0.0
     p = torch.sigmoid(x)
     tp, fn, fp = (p * t).sum(), ((1 - p) * t).sum(), (p * (1 - t)).sum()
     ti = (tp + eps) / (tp + alpha * fn + beta * fp + eps)
-    return (1 - ti).clamp_min(0) ** gamma
+    # d/dx x^gamma = gamma * x^(gamma-1) is infinite at x = 0 for gamma < 1. A (near-)perfect batch
+    # makes 1 - TI round to exactly 0, giving NaN gradients that poison the weights. Flooring
+    # changes the loss only where it is already < floor^gamma (~3e-5), with zero gradient there.
+    return (1 - ti).clamp_min(floor) ** gamma
 
 
 def bce_dice(logits, target, eps=1.0):
