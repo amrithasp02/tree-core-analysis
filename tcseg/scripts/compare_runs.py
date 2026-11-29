@@ -76,6 +76,8 @@ def overlay(img, duct, ring, pd, pr, th=0.5):
     v = img.astype(np.float32)
     ign = (duct == 255) & (ring == 255)
     v[ign] = v[ign] * 0.5 + 50
+    duct_only_ign = (duct == 255) & (ring != 255)       # beyond the duct-annotated stretch
+    v[duct_only_ign] = v[duct_only_ign] * 0.7 + np.array([0, 20, 60], np.float32)   # blue tint
     pdm, gdm = (pd > th) & (duct != 255), duct == 1
     prm, grm = (pr > th) & (ring != 255), ring == 1
     v[grm] = (255, 0, 255); v[prm] = (0, 220, 255); v[prm & grm] = (255, 255, 255)
@@ -128,6 +130,29 @@ def main():
                      + " ".join(f"ring skeleton F1 @{t}px {v[2]:.3f} (P {v[0]:.2f} R {v[1]:.2f})" for t, v in st.items()))
         del m
         torch.cuda.empty_cache() if dev.type == "cuda" else None
+
+    # ---- per-core breakdown
+    lines += ["", "per core (val tiles):",
+              f"  {'core':26s} {'species':7s} {'kind':4s} {'gt ducts':>8s}  " +
+              "  ".join(f"{n[:18]:>18s} duct F1 / ring F1" for n in names)]
+    core_of = pos[:, 0]
+    for ci, cname in enumerate(store.names):
+        sel = np.flatnonzero(core_of == ci)
+        if len(sel) == 0:
+            continue
+        cells = []
+        for n in names:
+            p = preds[n][sel].astype(np.float32).clip(1e-6, 1 - 1e-6)
+            acc = ValAccumulator()
+            acc.update(torch.from_numpy(np.log(p / (1 - p))), torch.from_numpy(duct[sel].astype(np.int64)),
+                       torch.from_numpy(ring[sel].astype(np.int64)))
+            r = acc.result()
+            ring_f1 = "  n/a" if r["ring_P"] != r["ring_P"] and r["ring_R"] != r["ring_R"] else f"{r['ring_F1']:.3f}"
+            cells.append(f"{r['duct_F1']:.3f} / {ring_f1}")
+            gt = r["n_gt_ducts"]
+        c = store[cname]
+        lines.append(f"  {cname:26s} {c.species:7s} {c.duct_kind:4s} {gt:8d}  " +
+                     "  ".join(f"{x:>36s}" for x in cells))
     (out / "summary.txt").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
 
