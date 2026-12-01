@@ -13,6 +13,7 @@ Tiles, probability threshold and minimum component size are exactly those of tra
 at the checkpoint's epoch. Reported overall, for ROI-annotated cores only, per species, per core.
 
 usage: python scripts/eval_objects.py --runs RUNS/random_unet_s1 [RUNS/...] --splits val test --out DIR
+       [--full-core [--stride 384]]   stitch whole cores, then match once per core
        [--processed PATH]   override the processed/ folder stored in the checkpoint's config
 """
 from __future__ import annotations
@@ -31,6 +32,7 @@ from scipy import ndimage
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import duct_matching as oct_mod                                 # noqa: E402
 from compare_runs import load_run, predict                      # noqa: E402
+from infer_core import stitch                                   # noqa: E402
 from tcseg.data import CoreStore, CropDataset, val_positions    # noqa: E402
 from tcseg.data.splits import load_split                        # noqa: E402
 from tcseg.train import _resolve                                # noqa: E402
@@ -119,6 +121,10 @@ def main():
     ap.add_argument("--threshold", type=float, help="default: the run's val.threshold")
     ap.add_argument("--min-px", type=int, help="default: the run's val.min_duct_px")
     ap.add_argument("--max-tiles", type=int, help="debug: evaluate only the first N tiles")
+    ap.add_argument("--full-core", action="store_true",
+                    help="stitch each core from overlapping tiles and match once per core "
+                         "(no ducts cut at tile borders) instead of scoring the validation tiles")
+    ap.add_argument("--stride", type=int, default=384, help="--full-core: tile stride for stitching")
     ap.add_argument("--check", action="store_true",
                     help="also run the training ValAccumulator on the same tiles and compare")
     a = ap.parse_args()
@@ -138,33 +144,50 @@ def main():
             out = Path(a.out).expanduser() / split
             out.mkdir(parents=True, exist_ok=True)
             store = CoreStore(processed, cores=split_def[split])
-            pos = val_positions(store, cfg["data"]["crop"], cfg["sampler"]["min_valid"])
-            if a.max_tiles:
-                pos = pos[:a.max_tiles]
-            probs = predict(model, CropDataset(store, pos, augment=False), dev)
             groups = {"all": Acc(thrs), "roi-annotated cores": Acc(thrs)}
             per_core = {}
-            vacc = ValAccumulator(th, min_px, 3) if a.check else None
-            for i, (ci, y0, x0) in enumerate(pos):
-                c = store[store.names[ci]]
-                duct = np.asarray(c.duct[y0:y0 + C, x0:x0 + C])
-                cnt = tile_counts(duct, probs[i, 0].astype(np.float32), th, min_px, thrs, a.iou_thr, oct_mod)
+            vacc = ValAccumulator(th, min_px, 3) if (a.check and not a.full_core) else None
+
+            def add(c, cnt):
                 groups["all"].update(cnt)
                 if c.duct_kind == "roi":
                     groups["roi-annotated cores"].update(cnt)
                 groups.setdefault(f"species {c.species}", Acc(thrs)).update(cnt)
                 per_core.setdefault(c.name, (c.species, c.duct_kind, Acc(thrs)))[2].update(cnt)
-                if vacc is not None:                              # her metric on identical inputs
-                    ring = np.asarray(c.ring[y0:y0 + C, x0:x0 + C])
-                    p2 = probs[i].astype(np.float32).clip(1e-6, 1 - 1e-6)[None]
-                    vacc.update(torch.from_numpy(np.log(p2 / (1 - p2))),
-                                torch.from_numpy(duct[None].astype(np.int64)),
-                                torch.from_numpy(ring[None].astype(np.int64)))
+
+            if a.full_core:
+                # Stitch each core from overlapping tiles (Hann blending), then label components and
+                # match once per core: no duct is cut by a tile border. Only the duct-labelled area is
+                # scored (duct != 255), exactly as in the tile protocol.
+                n_tiles = 0
+                for name in store.names:
+                    c = store[name]
+                    prob, nt = stitch(model, np.asarray(c.image), dev, C, a.stride)
+                    n_tiles += nt
+                    add(c, tile_counts(np.asarray(c.duct), prob[0], th, min_px, thrs, a.iou_thr, oct_mod))
+                    print(f"  {run.name} {split} {name}: stitched {nt} tiles", flush=True)
+                units = f"{len(store)} full cores stitched from {n_tiles} tiles (tile {C}, stride {a.stride}, Hann blending)"
+            else:
+                pos = val_positions(store, cfg["data"]["crop"], cfg["sampler"]["min_valid"])
+                if a.max_tiles:
+                    pos = pos[:a.max_tiles]
+                probs = predict(model, CropDataset(store, pos, augment=False), dev)
+                for i, (ci, y0, x0) in enumerate(pos):
+                    c = store[store.names[ci]]
+                    duct = np.asarray(c.duct[y0:y0 + C, x0:x0 + C])
+                    add(c, tile_counts(duct, probs[i, 0].astype(np.float32), th, min_px, thrs, a.iou_thr, oct_mod))
+                    if vacc is not None:                              # her metric on identical inputs
+                        ring = np.asarray(c.ring[y0:y0 + C, x0:x0 + C])
+                        p2 = probs[i].astype(np.float32).clip(1e-6, 1 - 1e-6)[None]
+                        vacc.update(torch.from_numpy(np.log(p2 / (1 - p2))),
+                                    torch.from_numpy(duct[None].astype(np.int64)),
+                                    torch.from_numpy(ring[None].astype(np.int64)))
+                units = f"{len(pos)} tiles"
 
             res = {g: acc.result(a.iou_thr, oct_mod.prf) for g, acc in groups.items()}
             cores = {n: {"species": sp, "kind": k, **acc.result(a.iou_thr, oct_mod.prf)}
                      for n, (sp, k, acc) in per_core.items()}
-            head = (f"{run.name} (best epoch {epoch}) on {split}: {len(store)} cores, {len(pos)} tiles, "
+            head = (f"{run.name} (best epoch {epoch}) on {split}: {len(store)} cores, {units}, "
                     f"prob > {th}, min {min_px} px, device {dev.type}")
             lines = [head, f"  {'group':24s} {'gt':>5s} {'pred':>5s} | any-overlap  P     R     F1 | "
                            f"one-to-one@{a.iou_thr:g}  P     R     F1 | " +
@@ -185,7 +208,7 @@ def main():
                                 f"pred {v['n_pred_ducts']} gt {v['n_gt_ducts']} -> {'OK, identical' if ok else 'MISMATCH'}")
             print("\n".join(lines), flush=True)
 
-            tag = f"{run.name}"
+            tag = f"{run.name}" + ("_fullcore" if a.full_core else "")
             (out / f"{tag}.json").write_text(json.dumps(
                 {"run": str(run), "epoch": epoch, "split": split, "threshold": th, "min_px": min_px,
                  "iou_thr": a.iou_thr, "device": dev.type, "groups": res, "cores": cores}, indent=1))
@@ -196,7 +219,7 @@ def main():
                 for n, r in cores.items():
                     w.writerow({"core": n, **r})
             (out / f"{tag}.txt").write_text("\n".join(lines) + "\n")
-            summary[split].append((run.name, epoch, res))
+            summary[split].append((tag, epoch, res))
 
     # one table per split across runs, ready to paste
     for split, rows in summary.items():
