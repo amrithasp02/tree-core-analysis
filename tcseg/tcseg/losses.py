@@ -2,6 +2,8 @@
 
 Duct: Focal Tversky (Abraham & Khan 2019), TI = TP / (TP + alpha*FN + beta*FP), loss (1-TI)^gamma.
       alpha > beta penalises missed ducts more than false alarms.
+      Ablation switch (config loss.duct): "tversky" (default) | "bce_dice" | "bce" (plain masked BCE,
+      the loss of the prior ring/duct papers).
 Ring: BCE + soft Dice on the thin-line boundary label.
 Both are computed over all valid pixels of the batch; a batch with no valid pixels for a head
 gives exactly 0 for that head (e.g. crops from ring-ignored cores).
@@ -42,13 +44,30 @@ def bce_dice(logits, target, eps=1.0):
     return bce + dice
 
 
+def bce(logits, target):
+    x, t, m = _valid(logits, target)
+    if x.numel() == 0:
+        return logits.sum() * 0.0
+    return F.binary_cross_entropy_with_logits(x, t)
+
+
+DUCT_LOSSES = {"tversky": focal_tversky, "bce_dice": bce_dice, "bce": bce}
+
+
 class JointLoss(torch.nn.Module):
-    def __init__(self, lambda_duct=1.0, lambda_ring=1.0, alpha=0.7, beta=0.3, gamma=0.75):
+    def __init__(self, lambda_duct=1.0, lambda_ring=1.0, alpha=0.7, beta=0.3, gamma=0.75,
+                 duct: str = "tversky"):
         super().__init__()
+        if duct not in DUCT_LOSSES:
+            raise ValueError(f"loss.duct must be one of {list(DUCT_LOSSES)}, got {duct!r}")
         self.ld, self.lr = lambda_duct, lambda_ring
         self.tv = dict(alpha=alpha, beta=beta, gamma=gamma)
+        self.duct = duct
 
     def forward(self, logits, duct, ring):
-        l_duct = focal_tversky(logits[:, 0], duct, **self.tv)
+        if self.duct == "tversky":
+            l_duct = focal_tversky(logits[:, 0], duct, **self.tv)
+        else:
+            l_duct = DUCT_LOSSES[self.duct](logits[:, 0], duct)
         l_ring = bce_dice(logits[:, 1], ring)
         return self.ld * l_duct + self.lr * l_ring, {"duct": l_duct.detach(), "ring": l_ring.detach()}

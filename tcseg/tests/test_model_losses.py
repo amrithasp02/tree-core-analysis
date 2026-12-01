@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import torch
 
-from tcseg.losses import JointLoss, bce_dice, focal_tversky
+from tcseg.losses import JointLoss, bce, bce_dice, focal_tversky
 from tcseg.model import build_model, param_groups
 from tcseg.train import load_config, lr_lambda
 from tcseg.val_metrics import ValAccumulator
@@ -19,7 +19,7 @@ def _toy():
     return logits, target
 
 
-@pytest.mark.parametrize("fn", [focal_tversky, bce_dice])
+@pytest.mark.parametrize("fn", [focal_tversky, bce_dice, bce])
 def test_ignored_pixels_do_not_change_loss(fn):
     logits, target = _toy()
     t = target.clone(); t[:, :8] = 255
@@ -28,7 +28,7 @@ def test_ignored_pixels_do_not_change_loss(fn):
     assert torch.allclose(fn(lg, t), base)
 
 
-@pytest.mark.parametrize("fn", [focal_tversky, bce_dice])
+@pytest.mark.parametrize("fn", [focal_tversky, bce_dice, bce])
 def test_all_ignored_gives_zero_with_grad(fn):
     logits, _ = _toy(); logits.requires_grad_(True)
     loss = fn(logits, torch.full((2, 32, 32), 255))
@@ -49,6 +49,31 @@ def test_joint_loss_combines_heads():
     d = (torch.rand(2, 16, 16) > 0.9).long(); r = torch.full((2, 16, 16), 255)
     loss, parts = JointLoss(1.0, 1.0)(logits, d, r)
     assert float(parts["ring"]) == 0.0 and torch.isclose(loss, parts["duct"])
+
+
+@pytest.mark.parametrize("name,fn", [("bce_dice", bce_dice), ("bce", bce)])
+def test_joint_loss_duct_switch(name, fn):
+    logits = torch.randn(2, 2, 16, 16)
+    d = (torch.rand(2, 16, 16) > 0.9).long(); d[:, :4] = 255
+    r = (torch.rand(2, 16, 16) > 0.95).long()
+    loss, parts = JointLoss(1.0, 1.0, duct=name)(logits, d, r)
+    assert torch.isclose(parts["duct"], fn(logits[:, 0], d))
+    assert torch.isclose(parts["ring"], bce_dice(logits[:, 1], r))      # ring head unchanged
+    assert torch.isclose(loss, parts["duct"] + parts["ring"])
+    with pytest.raises(ValueError):
+        JointLoss(1.0, 1.0, duct="nope")
+
+
+def test_bcedice_configs_differ_only_in_duct_loss():
+    from tcseg.train import PKG_ROOT
+    for dec in ["unet", "segformer"]:
+        ref = load_config(PKG_ROOT / "configs" / f"random_{dec}.yaml")
+        abl = load_config(PKG_ROOT / "configs" / f"random_{dec}_bcedice.yaml")
+        assert ref["loss"]["duct"] == "tversky" and abl["loss"]["duct"] == "bce_dice"
+        assert {k for k in ref if ref[k] != abl[k]} == {"name", "loss"}
+        assert {k for k in ref["loss"] if ref["loss"][k] != abl["loss"][k]} == {"duct"}
+    over = load_config(PKG_ROOT / "configs" / "random_unet.yaml", ["loss.duct=bce"])
+    assert over["loss"]["duct"] == "bce" and over["loss"]["tversky"] == ref["loss"]["tversky"]
 
 
 def test_val_metrics_perfect_and_empty():
