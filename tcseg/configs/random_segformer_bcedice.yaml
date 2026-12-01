@@ -1,0 +1,5 @@
+base: base.yaml
+name: random_segformer_bcedice
+sampler: {kind: random}
+model: {decoder: segformer}
+loss: {duct: bce_dice}

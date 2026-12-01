@@ -86,7 +86,8 @@ def _batch_to(b, dev):
 def validate(model, loader, dev, amp_dtype, cfg) -> dict:
     model.eval()
     acc = ValAccumulator(cfg["val"]["threshold"], cfg["val"]["min_duct_px"], cfg["val"]["ring_tol_px"])
-    crit = JointLoss(cfg["loss"]["lambda_duct"], cfg["loss"]["lambda_ring"], **cfg["loss"]["tversky"])
+    crit = JointLoss(cfg["loss"]["lambda_duct"], cfg["loss"]["lambda_ring"],
+                     duct=cfg["loss"].get("duct", "tversky"), **cfg["loss"]["tversky"])
     losses = []
     for b in loader:
         x, d, r = _batch_to(b, dev)
@@ -149,7 +150,8 @@ def main():
     epochs = cfg["train"]["epochs"]
     total = epochs * len(train_dl) if a.max_iters is None else min(a.max_iters, epochs * len(train_dl))
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(O["warmup_iters"], total, O["poly_power"]))
-    crit = JointLoss(cfg["loss"]["lambda_duct"], cfg["loss"]["lambda_ring"], **cfg["loss"]["tversky"])
+    crit = JointLoss(cfg["loss"]["lambda_duct"], cfg["loss"]["lambda_ring"],
+                     duct=cfg["loss"].get("duct", "tversky"), **cfg["loss"]["tversky"])
 
     start_epoch, it, best, skipped = 0, 0, -math.inf, 0
     if a.resume and (run / "last.pt").exists():

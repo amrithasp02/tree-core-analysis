@@ -1,0 +1,5 @@
+base: base.yaml
+name: random_unet_bcedice
+sampler: {kind: random}
+model: {decoder: unet}
+loss: {duct: bce_dice}

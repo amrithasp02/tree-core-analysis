@@ -24,6 +24,7 @@ loss:
   lambda_duct: 1.0
   lambda_ring: 1.0
   tversky: {alpha: 0.7, beta: 0.3, gamma: 0.75}
+  duct: tversky                        # duct-head loss: tversky | bce_dice | bce (ablation; see losses.py)
 
 optim:                                 # previous mmseg SegFormer recipe
   lr: 6.0e-5

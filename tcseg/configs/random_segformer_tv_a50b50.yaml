@@ -1,0 +1,5 @@
+base: base.yaml
+name: random_segformer_tv_a50b50
+sampler: {kind: random}
+model: {decoder: segformer}
+loss: {tversky: {alpha: 0.5, beta: 0.5}}
