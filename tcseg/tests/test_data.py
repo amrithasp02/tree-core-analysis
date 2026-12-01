@@ -124,3 +124,30 @@ def test_split_keeps_trees_together(root):
     check_split(sp)
     where = {c: k for k in ("train", "val", "test") for c in sp[k]}
     assert where["C1A"] == where["C1B"]
+
+
+def test_sliding_default_order_unchanged_by_repeat_option(root):
+    # existing runs must stay reproducible: one grid pass, same shuffle as before the option
+    s = CoreStore(root, cell=16)
+    sl = make_sampler("sliding", s, crop=CROP, stride=64, seed=7)
+    rng = np.random.default_rng([7, 3])
+    assert np.array_equal(sl.positions(3), sl.tiles[rng.permutation(len(sl.tiles))])
+
+
+def test_sliding_repeat_fills_exact_crop_count(root):
+    s = CoreStore(root, cell=16)
+    base = make_sampler("sliding", s, crop=CROP, stride=CROP)                 # non-overlapping
+    T = len(base.tiles)
+    sl = make_sampler("sliding", s, crop=CROP, stride=CROP, epoch_crops=3 * T + 2, seed=1)
+    pos = sl.positions(0)
+    assert len(sl) == len(pos) == 3 * T + 2
+    _, counts = np.unique(pos, axis=0, return_counts=True)
+    assert len(counts) == T and counts.min() >= 3 and counts.max() <= 4      # every tile, evenly
+    assert np.array_equal(pos, sl.positions(0)) and not np.array_equal(pos, sl.positions(1))
+
+
+def test_sliding_match_uses_stride_256_grid_count(root):
+    s = CoreStore(root, cell=16)
+    ref = make_sampler("sliding", s, crop=CROP, stride=64)
+    m = make_sampler("sliding", s, crop=CROP, stride=CROP, epoch_crops="match", match_stride=64)
+    assert len(m) == len(ref) and len(m.tiles) < len(ref.tiles)

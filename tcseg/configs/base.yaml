@@ -14,6 +14,8 @@ sampler:
   min_valid: 0.1                       # min labelled fraction for a sliding / val tile
   n: match_sliding                     # random crops per epoch
   p_duct: 0.0                          # duct oversampling (ablation; off)
+  epoch_crops: null                    # sliding only: null = one grid pass; int; or "match" =
+  match_stride: 256                    #   tile count of the stride-`match_stride` grid
 
 model:
   encoder: mit_b5

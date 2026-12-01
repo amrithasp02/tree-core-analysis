@@ -132,7 +132,8 @@ def main():
     val_store = CoreStore(_resolve(D["processed"]), cores=split["val"])
     S = cfg["sampler"]
     sampler = make_sampler(S["kind"], train_store, crop=D["crop"], seed=seed, stride=S["stride"],
-                           min_valid=S["min_valid"], n=S["n"], p_duct=S["p_duct"])
+                           min_valid=S["min_valid"], n=S["n"], p_duct=S["p_duct"],
+                           epoch_crops=S.get("epoch_crops"), match_stride=S.get("match_stride", 256))
     train_ds = CropDataset(train_store, sampler, augment=True, seed=seed)
     val_ds = CropDataset(val_store, val_positions(val_store, D["crop"], S["min_valid"]), augment=False)
     bs, nw = cfg["train"]["batch_size"], D["workers"]

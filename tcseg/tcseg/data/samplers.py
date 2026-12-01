@@ -35,7 +35,12 @@ class _Base:
 
 class SlidingWindowSampler(_Base):
     def __init__(self, store: CoreStore, crop: int = 512, stride: int = 256,
-                 min_valid: float = 0.1, shuffle: bool = True, seed: int = 0):
+                 min_valid: float = 0.1, shuffle: bool = True, seed: int = 0,
+                 n_per_epoch: int | None = None):
+        """n_per_epoch: crops per epoch. None = one pass over the grid (default). A larger value
+        repeats the grid (every tile appears floor(n / tiles) times, plus a seeded random subset
+        for the remainder), e.g. to give a non-overlapping grid the same number of training
+        steps as an overlapping one."""
         super().__init__(store, crop, seed)
         self.stride, self.min_valid, self.shuffle = stride, min_valid, shuffle
         tiles = []
@@ -50,14 +55,23 @@ class SlidingWindowSampler(_Base):
                     if frac >= min_valid:
                         tiles.append((ci, y0, x0))
         self.tiles = np.asarray(tiles, np.int64).reshape(-1, 3)
+        self.n_per_epoch = len(self.tiles) if n_per_epoch is None else int(n_per_epoch)
 
     def __len__(self) -> int:
-        return len(self.tiles)
+        return self.n_per_epoch
 
     def positions(self, epoch: int) -> np.ndarray:
-        if not self.shuffle:
+        T, n = len(self.tiles), self.n_per_epoch
+        if n == T and not self.shuffle:
             return self.tiles.copy()
-        return self.tiles[self._rng(epoch).permutation(len(self.tiles))]
+        rng = self._rng(epoch)
+        k, r = divmod(n, T)
+        idx = np.tile(np.arange(T), k)
+        if r:
+            idx = np.concatenate([idx, rng.choice(T, size=r, replace=False)])
+        if self.shuffle:
+            idx = rng.permutation(idx)          # n == T: same order as before this option existed
+        return self.tiles[idx]
 
 
 class RandomCropSampler(_Base):
@@ -113,11 +127,17 @@ def _starts(L: int, crop: int, stride: int) -> list[int]:
 
 def make_sampler(kind: str, store: CoreStore, crop: int = 512, seed: int = 0,
                  stride: int = 256, min_valid: float = 0.1, n: int | str = "match_sliding",
-                 p_duct: float = 0.0) -> _Base:
+                 p_duct: float = 0.0, epoch_crops: int | str | None = None,
+                 match_stride: int = 256) -> _Base:
     """kind: 'sliding' | 'random'. For 'random', n='match_sliding' uses the sliding grid's tile
-    count, so both runs see the same number of crops per epoch."""
+    count, so both runs see the same number of crops per epoch.
+    For 'sliding', epoch_crops=None is one pass over the grid; an int sets the crops per epoch;
+    'match' uses the tile count of the grid with stride `match_stride` (the default stride-256
+    grid), e.g. so a non-overlapping stride-512 grid trains for the same number of steps."""
     if kind == "sliding":
-        return SlidingWindowSampler(store, crop, stride, min_valid, True, seed)
+        if epoch_crops == "match":
+            epoch_crops = len(SlidingWindowSampler(store, crop, match_stride, min_valid, False, seed))
+        return SlidingWindowSampler(store, crop, stride, min_valid, True, seed, epoch_crops)
     if kind == "random":
         if n == "match_sliding":
             n = len(SlidingWindowSampler(store, crop, stride, min_valid, False, seed))

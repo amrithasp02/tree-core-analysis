@@ -1,0 +1,7 @@
+base: base.yaml
+name: sliding512_segformer
+# Non-overlapping sliding grid (stride = crop = 512). The grid is repeated within each epoch to
+# give exactly as many crops per epoch as the default stride-256 grid (7,335), so training steps,
+# schedule and validation are identical to sliding_segformer / random_segformer.
+sampler: {kind: sliding, stride: 512, epoch_crops: match}
+model: {decoder: segformer}

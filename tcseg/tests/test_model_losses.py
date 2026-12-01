@@ -149,3 +149,12 @@ def test_focal_tversky_floor_does_not_change_ordinary_losses():
     logits, target = _toy()
     ti_loss = focal_tversky(logits, target)
     assert torch.isclose(ti_loss, focal_tversky(logits, target, floor=0.0))
+
+
+def test_sliding512_config_differs_only_in_sampler_grid():
+    from tcseg.train import PKG_ROOT
+    a = load_config(PKG_ROOT / "configs" / "sliding_segformer.yaml")
+    b = load_config(PKG_ROOT / "configs" / "sliding512_segformer.yaml")
+    diff = {k for k in a if k != "name" and a[k] != b[k]}
+    assert diff == {"sampler"}
+    assert {k for k in a["sampler"] if a["sampler"][k] != b["sampler"][k]} == {"stride", "epoch_crops"}
