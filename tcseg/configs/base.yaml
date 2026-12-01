@@ -46,3 +46,4 @@ val:
   threshold: 0.5
   min_duct_px: 10
   ring_tol_px: 3
+  select: score                        # best.pt by: score (mean duct/ring F1) | duct | ring

@@ -158,3 +158,20 @@ def test_sliding512_config_differs_only_in_sampler_grid():
     diff = {k for k in a if k != "name" and a[k] != b[k]}
     assert diff == {"sampler"}
     assert {k for k in a["sampler"] if a["sampler"][k] != b["sampler"][k]} == {"stride", "epoch_crops"}
+
+
+@pytest.mark.parametrize("name,loss,select", [
+    ("ductonly", {"lambda_ring": 0.0}, "duct"),
+    ("ringonly", {"lambda_duct": 0.0}, "ring"),
+    ("lring0p5", {"lambda_ring": 0.5}, "score"),
+    ("lring2", {"lambda_ring": 2.0}, "score"),
+])
+def test_lambda_configs_differ_only_in_loss_weights(name, loss, select):
+    from tcseg.train import PKG_ROOT, SELECT
+    ref = load_config(PKG_ROOT / "configs" / "random_segformer.yaml")
+    c = load_config(PKG_ROOT / "configs" / f"random_segformer_{name}.yaml")
+    assert {k for k in ref if k != "name" and ref[k] != c[k]} <= {"loss", "val"}
+    assert {k: c["loss"][k] for k in loss} == loss
+    assert {k for k in ref["loss"] if ref["loss"][k] != c["loss"][k]} == set(loss)
+    assert c["val"]["select"] == select and select in SELECT
+    assert {k for k in ref["val"] if ref["val"][k] != c["val"][k]} <= {"select"}

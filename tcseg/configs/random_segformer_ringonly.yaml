@@ -1,0 +1,7 @@
+base: base.yaml
+name: random_segformer_ringonly
+# Ring-only baseline: no duct loss (duct head untrained), best.pt chosen by val ring F1. Everything else identical to random_segformer.
+sampler: {kind: random}
+model: {decoder: segformer}
+loss: {lambda_duct: 0.0}
+val: {select: ring}

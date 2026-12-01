@@ -130,6 +130,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--focus", default="PLN0201A")
     ap.add_argument("--windows", type=int, default=3)
+    ap.add_argument("--sets", nargs="+", default=["val", "test"], choices=["val", "test"],
+                    help="cores to evaluate (default val + test; use --sets val to keep test untouched)")
     a = ap.parse_args()
     out = Path(a.out).expanduser(); out.mkdir(parents=True, exist_ok=True)
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -155,7 +157,8 @@ def main():
     log("    " + "  ".join(f"{100 * v / tot.sum():7.1f}%" for v in tot))
 
     # ---- inference on val + test cores
-    eval_cores = split["val"] + split["test"]
+    eval_cores = [c for s_ in a.sets for c in split[s_]]
+    set_txt = "+".join(a.sets)
     store = CoreStore(processed, cores=eval_cores)
     rec = {n: np.zeros((2, len(BINS) - 1)) for n in names}       # [hits, total] per angle bin
     rows = []
@@ -214,7 +217,7 @@ def main():
         print(f"  {core}: done", flush=True)
 
     log("")
-    log("1b. RING RECALL BY BOUNDARY ANGLE on val+test (labelled trace points with prob >= 0.5 within 3 px)")
+    log(f"1b. RING RECALL BY BOUNDARY ANGLE on {set_txt} (labelled trace points with prob >= 0.5 within 3 px)")
     log(f"    {'model':22s} " + "  ".join(f"{l:>8s}" for l in binlab))
     for n in names:
         h, t = rec[n]
@@ -241,7 +244,7 @@ def main():
     bp = np.array([r["band_px"] for r in rows]); bt = np.array([r["tracer_band_px"] for r in rows])
     log(f"    band height: median {np.median(bp):.0f} px (old tracer band {np.median(bt):.0f} px); "
         f"tracer band >20% taller at {(bt > 1.2 * bp).mean() * 100:.0f}% of clicks")
-    summarize(rows, "all val+test cores (ring-ignored cores skipped)")
+    summarize(rows, f"all {set_txt} cores (ring-ignored cores skipped)")
     log("")
     summarize([r for r in rows if r["core"] == a.focus], a.focus)
     log("")

@@ -5,7 +5,8 @@ usage: python -m tcseg.train --config configs/random_unet.yaml [--seed 1]
 
 Config files may name a `base:` file whose values they override. The run folder
 OUT_ROOT/<name>_s<seed>/ gets: config.yaml, metrics.csv (one row per epoch), best.pt, last.pt.
-`best.pt` = epoch with the highest mean of val duct F1 and ring F1.
+`best.pt` = epoch with the best val.select metric: score (mean of duct F1 and ring F1, default),
+duct (duct F1; for duct-only runs) or ring (ring F1; for ring-only runs).
 """
 from __future__ import annotations
 
@@ -27,7 +28,9 @@ from .losses import JointLoss
 from .model import build_model, param_groups
 from .val_metrics import ValAccumulator
 
-PKG_ROOT = Path(__file__).resolve().parents[1]          # .../tcseg (configs/, splits/ live here)
+PKG_ROOT = Path(__file__).resolve().parents[1]
+# val.select: which validation number picks best.pt
+SELECT = {"score": "score", "duct": "duct_F1", "ring": "ring_F1"}          # .../tcseg (configs/, splits/ live here)
 
 
 # --------------------------------------------------------------------------- config
@@ -115,6 +118,9 @@ def main():
     if a.seed is not None:
         cfg["train"]["seed"] = a.seed
     seed = cfg["train"]["seed"]
+    select = cfg["val"].get("select", "score")
+    if select not in SELECT:
+        raise ValueError(f"val.select must be one of {list(SELECT)}, got {select!r}")
     run = _resolve(cfg["out_root"]) / f"{cfg['name']}_s{seed}"
     run.mkdir(parents=True, exist_ok=True)
     (run / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
@@ -217,10 +223,11 @@ def main():
         print("VAL ep {epoch}: duct P {duct_P:.3f} R {duct_R:.3f} F1 {duct_F1:.3f} dice {duct_dice:.3f} | "
               "ring P {ring_P:.3f} R {ring_R:.3f} F1 {ring_F1:.3f} | score {score:.4f}".format(**row), flush=True)
         state = {"model": model.state_dict(), "cfg": cfg, "epoch": epoch, "iter": it, "metrics": res}
-        if res["score"] > best:
-            best = res["score"]
+        sel_value = res[SELECT[select]]
+        if sel_value > best:
+            best = sel_value
             torch.save(state, run / "best.pt")
-            print(f"  new best ({best:.4f}) -> best.pt", flush=True)
+            print(f"  new best ({SELECT[select]} {best:.4f}) -> best.pt", flush=True)
         torch.save({**state, "opt": opt.state_dict(), "sched": sched.state_dict(), "best": best}, run / "last.pt")
         if it >= total:
             break

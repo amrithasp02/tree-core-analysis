@@ -1,0 +1,6 @@
+base: base.yaml
+name: random_segformer_lring2
+# Joint loss with the ring term at double weight. Everything else identical to random_segformer.
+sampler: {kind: random}
+model: {decoder: segformer}
+loss: {lambda_ring: 2.0}
