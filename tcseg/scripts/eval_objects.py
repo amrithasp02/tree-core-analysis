@@ -12,8 +12,17 @@ Tiles, probability threshold and minimum component size are exactly those of tra
 (val_positions, val.threshold, val.min_duct_px), so the any-overlap numbers reproduce metrics.csv
 at the checkpoint's epoch. Reported overall, for ROI-annotated cores only, per species, per core.
 
+--rim-aware: CSV-only ducts are labelled as a small disc inside an ignore ring (labels.py, RIM). Dropping
+predicted pixels on ignore BEFORE labelling components cuts a correctly predicted duct at that ring: the part
+beyond the ring becomes its own component and is counted as a false positive, and an inner part under
+min-px is discarded, so the duct also counts as missed. With --rim-aware the ring is kept for connectivity
+(a predicted duct stays one object, the speck filter sees the whole blob) while overlap, IoU and pixel sums
+are still taken on non-ignore pixels. ROI-outlined cores are unaffected. IoU-based numbers stay meaningless
+on CSV cores (the disc is not an outline): read one-to-one F1 and area ratio from the ROI-annotated group.
+
 usage: python scripts/eval_objects.py --runs RUNS/random_unet_s1 [RUNS/...] --splits val test --out DIR
        [--full-core [--stride 384]]   stitch whole cores, then match once per core
+       [--rim-aware]        keep the ignore ring around CSV duct discs for connectivity (see above)
        [--processed PATH]   override the processed/ folder stored in the checkpoint's config
 """
 from __future__ import annotations
@@ -104,6 +113,39 @@ def tile_counts(duct, prob, th, min_px, thrs, main_thr, oct_mod):
             "inter": int((dg & dp).sum()), "union": int((dg | dp).sum())}
 
 
+RIM_REACH = 6     # px around an annotated duct within which ignore pixels belong to its ring (r-2 .. r+2)
+
+
+def rim_counts(duct, prob, th, min_px, thrs, main_thr, oct_mod):
+    """tile_counts with components labelled before the ignore ring around annotated ducts is masked."""
+    dg = duct == 1
+    scored = duct != 255
+    rim = (~scored) & ndimage.binary_dilation(dg, structure=np.ones((3, 3), bool), iterations=RIM_REACH)
+    conn = (prob > th) & (scored | rim)
+    lc, n_c = ndimage.label(conn)
+    if n_c:
+        size = np.bincount(lc.ravel(), minlength=n_c + 1)             # whole blob, ring included
+        n_scored = np.bincount(lc[scored], minlength=n_c + 1)
+        keep = (size >= min_px) & (n_scored > 0); keep[0] = False     # a blob lying only on the ring is ignored
+        remap = np.zeros(n_c + 1, np.int32); remap[keep] = np.arange(1, int(keep.sum()) + 1)
+        lp, n_p = remap[lc], int(keep.sum())
+    else:
+        lp, n_p = lc, 0
+    lp = np.where(scored, lp, 0)                                      # score on non-ignore pixels only
+    dp = lp > 0
+    lg, n_g = ndimage.label(dg)
+    found, useful, _ = oct_mod.any_overlap(lg, n_g, lp, n_p)
+    oo, pairs = {}, []
+    for t in thrs:
+        tp, fp, fn, pr = oct_mod.match_one(lg, n_g, lp, n_p, t)
+        oo[t] = (tp, fp, fn)
+        if t == main_thr:
+            pairs = pr
+    return {"oo": oo, "pairs": pairs, "ao": (found, useful, n_g, n_p),
+            "gt_px": int(dg.sum()), "pr_px": int(dp.sum()),
+            "inter": int((dg & dp).sum()), "union": int((dg | dp).sum())}
+
+
 def fmt(v, nd=3):
     return "   -  " if v != v else f"{v:.{nd}f}"
 
@@ -125,11 +167,15 @@ def main():
                     help="stitch each core from overlapping tiles and match once per core "
                          "(no ducts cut at tile borders) instead of scoring the validation tiles")
     ap.add_argument("--stride", type=int, default=384, help="--full-core: tile stride for stitching")
+    ap.add_argument("--rim-aware", action="store_true",
+                    help="label predicted components before masking the ignore ring around CSV duct discs, so a "
+                         "predicted duct is one object instead of an inner piece plus false-positive fragments")
     ap.add_argument("--check", action="store_true",
                     help="also run the training ValAccumulator on the same tiles and compare")
     a = ap.parse_args()
 
     thrs = sorted({a.iou_thr} | {float(t) for t in a.sweep.split(",") if t})
+    count = rim_counts if a.rim_aware else tile_counts
     dev = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if a.device == "auto" else a.device)
     summary = {sp: [] for sp in a.splits}
 
@@ -144,14 +190,13 @@ def main():
             out = Path(a.out).expanduser() / split
             out.mkdir(parents=True, exist_ok=True)
             store = CoreStore(processed, cores=split_def[split])
-            groups = {"all": Acc(thrs), "roi-annotated cores": Acc(thrs)}
+            groups = {"all": Acc(thrs), "roi-annotated cores": Acc(thrs), "csv-annotated cores": Acc(thrs)}
             per_core = {}
-            vacc = ValAccumulator(th, min_px, 3) if (a.check and not a.full_core) else None
+            vacc = ValAccumulator(th, min_px, 3) if (a.check and not a.full_core and not a.rim_aware) else None
 
             def add(c, cnt):
                 groups["all"].update(cnt)
-                if c.duct_kind == "roi":
-                    groups["roi-annotated cores"].update(cnt)
+                groups["roi-annotated cores" if c.duct_kind == "roi" else "csv-annotated cores"].update(cnt)
                 groups.setdefault(f"species {c.species}", Acc(thrs)).update(cnt)
                 per_core.setdefault(c.name, (c.species, c.duct_kind, Acc(thrs)))[2].update(cnt)
 
@@ -164,7 +209,7 @@ def main():
                     c = store[name]
                     prob, nt = stitch(model, np.asarray(c.image), dev, C, a.stride)
                     n_tiles += nt
-                    add(c, tile_counts(np.asarray(c.duct), prob[0], th, min_px, thrs, a.iou_thr, oct_mod))
+                    add(c, count(np.asarray(c.duct), prob[0], th, min_px, thrs, a.iou_thr, oct_mod))
                     print(f"  {run.name} {split} {name}: stitched {nt} tiles", flush=True)
                 units = f"{len(store)} full cores stitched from {n_tiles} tiles (tile {C}, stride {a.stride}, Hann blending)"
             else:
@@ -175,7 +220,7 @@ def main():
                 for i, (ci, y0, x0) in enumerate(pos):
                     c = store[store.names[ci]]
                     duct = np.asarray(c.duct[y0:y0 + C, x0:x0 + C])
-                    add(c, tile_counts(duct, probs[i, 0].astype(np.float32), th, min_px, thrs, a.iou_thr, oct_mod))
+                    add(c, count(duct, probs[i, 0].astype(np.float32), th, min_px, thrs, a.iou_thr, oct_mod))
                     if vacc is not None:                              # her metric on identical inputs
                         ring = np.asarray(c.ring[y0:y0 + C, x0:x0 + C])
                         p2 = probs[i].astype(np.float32).clip(1e-6, 1 - 1e-6)[None]
@@ -188,7 +233,7 @@ def main():
             cores = {n: {"species": sp, "kind": k, **acc.result(a.iou_thr, oct_mod.prf)}
                      for n, (sp, k, acc) in per_core.items()}
             head = (f"{run.name} (best epoch {epoch}) on {split}: {len(store)} cores, {units}, "
-                    f"prob > {th}, min {min_px} px, device {dev.type}")
+                    f"prob > {th}, min {min_px} px, device {dev.type}" + (", rim-aware components" if a.rim_aware else ""))
             lines = [head, f"  {'group':24s} {'gt':>5s} {'pred':>5s} | any-overlap  P     R     F1 | "
                            f"one-to-one@{a.iou_thr:g}  P     R     F1 | " +
                            " ".join(f"F1@{t:g}" for t in thrs) + " | area  pairA  pairD  pxIoU"]
@@ -208,10 +253,11 @@ def main():
                                 f"pred {v['n_pred_ducts']} gt {v['n_gt_ducts']} -> {'OK, identical' if ok else 'MISMATCH'}")
             print("\n".join(lines), flush=True)
 
-            tag = f"{run.name}" + ("_fullcore" if a.full_core else "")
+            tag = f"{run.name}" + ("_fullcore" if a.full_core else "") + ("_rim" if a.rim_aware else "")
             (out / f"{tag}.json").write_text(json.dumps(
                 {"run": str(run), "epoch": epoch, "split": split, "threshold": th, "min_px": min_px,
-                 "iou_thr": a.iou_thr, "device": dev.type, "groups": res, "cores": cores}, indent=1))
+                 "iou_thr": a.iou_thr, "device": dev.type, "rim_aware": a.rim_aware, "groups": res, "cores": cores},
+                indent=1))
             with open(out / f"{tag}_per_core.csv", "w", newline="") as fh:
                 keys = ["core", "species", "kind", "tiles", "n_gt", "n_pred", "ao_P", "ao_R", "ao_F1",
                         "oo_P", "oo_R", "oo_F1", "area_ratio", "pixel_iou"]
